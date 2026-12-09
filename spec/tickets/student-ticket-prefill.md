@@ -11,7 +11,7 @@ the requester fields are filled from their Student Master by
 | Programme | Latest *Enrolled* Student Enrollment's `program`, else Student Master `programme_of_study` (same as the Student Portal header, via `slcm.slcm.utils.exam_schedule.get_student_programme`) |
 | Year | `current_year` |
 | Section / Term | `current_term` |
-| Contact Number | `phone` |
+| Contact Number | `phone`, with a country code added (see below) |
 | Hostel / Room No | `hostel` → Hostel name, `hostel_room` → Room number |
 
 The student is found by Student Master `user`, then `email`, then `official_email_id`.
@@ -20,5 +20,16 @@ Tickets created without a browser session (inbound email) use the same lookup th
 
 Student Master has no `programme`, `middle_name` or `last_name` fields; old sites keep
 stale columns with those names. Do not read them.
+
+## Contact number format
+
+`custom_contact_number` is a Phone field, and Frappe rejects a number without a
+country code ("Please select a country code for field Contact Number"). Student,
+Faculty and applicant records store bare numbers such as `8861314449`, so
+`normalize_contact_number` turns them into `+91-8861314449` (numbers without a
+code are read as Indian). This runs in every pre-fill source and again in
+`HD Ticket.before_validate`, so tickets from any client or older form save too.
+A value that is not a valid phone number becomes blank: the field is read-only,
+so the requester could not fix it and the ticket would never save.
 
 Test: `helpdesk/api/test_nls_student.py`.

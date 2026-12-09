@@ -47,6 +47,38 @@ NLSAT_APPLICANT_HIDDEN_QUICK_FILTERS = {
 }
 
 
+# Region for numbers stored without a country code (Student Master, Faculty and
+# applicant records hold bare 10-digit Indian mobiles)
+DEFAULT_PHONE_REGION = "IN"
+
+
+def normalize_contact_number(value: str | None) -> str:
+	"""
+	A number in the "+<code>-<number>" form Frappe's Phone field accepts
+	(e.g. "8861314449" -> "+91-8861314449"). HD Ticket.custom_contact_number is
+	a Phone field: a bare number makes every ticket save fail with "Please select
+	a country code". A value that is no valid phone number gives "", because the
+	field is read-only and the requester could not correct it.
+	"""
+	from phonenumbers import (
+		NumberParseException,
+		is_valid_number,
+		national_significant_number,
+		parse,
+	)
+
+	value = (value or "").strip()
+	if not value:
+		return ""
+	try:
+		number = parse(value, DEFAULT_PHONE_REGION)
+	except NumberParseException:
+		return ""
+	if not is_valid_number(number):
+		return ""
+	return f"+{number.country_code}-{national_significant_number(number)}"
+
+
 def is_nlsat_applicant(roles: list | None = None) -> bool:
 	roles = roles if roles is not None else frappe.get_roles()
 	# Applicants who have since enrolled keep the full student view
@@ -397,7 +429,7 @@ def _get_nlsat_applicant_context(application: dict | None) -> dict:
 		"custom_programme":      programme,
 		"custom_current_year":   "",                      # Not applicable for applicants
 		"custom_current_term":   "",                      # Not applicable for applicants
-		"custom_contact_number": application.mobile_number or "",
+		"custom_contact_number": normalize_contact_number(application.mobile_number),
 		"custom_hostel":         "",                      # Not applicable for applicants
 		"custom_room_no":        "",                      # Not applicable for applicants
 	}
@@ -480,7 +512,7 @@ def _get_pace_applicant_context(user: str) -> dict:
 		"custom_programme":      programme,
 		"custom_current_year":   "",                    # Not applicable for applicants
 		"custom_current_term":   "",                    # Not applicable for applicants
-		"custom_contact_number": app.mobile_number or "",
+		"custom_contact_number": normalize_contact_number(app.mobile_number),
 		"custom_hostel":         "",                    # Not applicable for applicants
 		"custom_room_no":        "",                    # Not applicable for applicants
 	}
@@ -562,7 +594,7 @@ def _get_student_master_context(user: str) -> dict:
 		"custom_programme":      programme,
 		"custom_current_year":   student.current_year or "",
 		"custom_current_term":   student.current_term or "",
-		"custom_contact_number": student.phone or "",
+		"custom_contact_number": normalize_contact_number(student.phone),
 		"custom_hostel":         hostel_name,
 		"custom_room_no":        room_no,
 	}
