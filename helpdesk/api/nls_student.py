@@ -47,6 +47,38 @@ NLSAT_APPLICANT_HIDDEN_QUICK_FILTERS = {
 }
 
 
+# Region for numbers stored without a country code (Student Master, Faculty and
+# applicant records hold bare 10-digit Indian mobiles)
+DEFAULT_PHONE_REGION = "IN"
+
+
+def normalize_contact_number(value: str | None) -> str:
+	"""
+	A number in the "+<code>-<number>" form Frappe's Phone field accepts
+	(e.g. "8861314449" -> "+91-8861314449"). HD Ticket.custom_contact_number is
+	a Phone field: a bare number makes every ticket save fail with "Please select
+	a country code". A value that is no valid phone number gives "", because the
+	field is read-only and the requester could not correct it.
+	"""
+	from phonenumbers import (
+		NumberParseException,
+		is_valid_number,
+		national_significant_number,
+		parse,
+	)
+
+	value = (value or "").strip()
+	if not value:
+		return ""
+	try:
+		number = parse(value, DEFAULT_PHONE_REGION)
+	except NumberParseException:
+		return ""
+	if not is_valid_number(number):
+		return ""
+	return f"+{number.country_code}-{national_significant_number(number)}"
+
+
 def is_nlsat_applicant(roles: list | None = None) -> bool:
 	roles = roles if roles is not None else frappe.get_roles()
 	# Applicants who have since enrolled keep the full student view
@@ -409,7 +441,7 @@ def _get_nlsat_applicant_context(application: dict | None) -> dict:
 		"custom_programme":      programme,
 		"custom_current_year":   "",                      # Not applicable for applicants
 		"custom_current_term":   "",                      # Not applicable for applicants
-		"custom_contact_number": application.mobile_number or "",
+		"custom_contact_number": normalize_contact_number(application.mobile_number),
 		"custom_hostel":         "",                      # Not applicable for applicants
 		"custom_room_no":        "",                      # Not applicable for applicants
 	}
@@ -492,7 +524,7 @@ def _get_pace_applicant_context(user: str) -> dict:
 		"custom_programme":      programme,
 		"custom_current_year":   "",                    # Not applicable for applicants
 		"custom_current_term":   "",                    # Not applicable for applicants
-		"custom_contact_number": app.mobile_number or "",
+		"custom_contact_number": normalize_contact_number(app.mobile_number),
 		"custom_hostel":         "",                    # Not applicable for applicants
 		"custom_room_no":        "",                    # Not applicable for applicants
 	}
@@ -574,10 +606,14 @@ def _get_student_master_context(user: str) -> dict:
 		"custom_programme":      programme,
 		"custom_current_year":   student.current_year or "",
 		"custom_current_term":   student.current_term or "",
-		"custom_contact_number": student.phone or "",
+		"custom_contact_number": normalize_contact_number(student.phone),
 		"custom_hostel":         hostel_name,
 		"custom_room_no":        room_no,
 	}
+
+
+# Student Enrollment Course rows the student no longer takes
+DROPPED_COURSE_STATUSES = {"Withdrawn", "Dropped"}
 
 
 @frappe.whitelist()
@@ -615,16 +651,23 @@ def get_student_current_term_courses() -> list:
 	if not enrollment:
 		return []
 
+	# One enrollment holds the courses of every year, so prefer the term in
+	# progress (Ongoing); without one, every course the student still holds
 	rows = frappe.get_all(
 		"Student Enrollment Course",
 		filters={"parent": enrollment, "parenttype": "Student Enrollment"},
-		fields=["course", "course_offering"],
+		fields=["course", "status"],
+		order_by="idx asc",
 	)
+	rows = [r for r in rows if r.status not in DROPPED_COURSE_STATUSES]
+	ongoing = [r for r in rows if r.status == "Ongoing"]
+	if ongoing:
+		rows = ongoing
 
 	seen = set()
 	options = []
 	for r in rows:
-		course = r.course or r.course_offering
+		course = r.course
 		if not course or course in seen:
 			continue
 		seen.add(course)
@@ -643,22 +686,34 @@ def get_in_campus_students() -> list:
 	In-campus students are identified by is_hosteller = 1 on Student Master.
 	Option format: "Full Name (Registration ID)"
 	"""
+	from helpdesk.utils import is_agent
+
 	current_user = frappe.session.user
 
 	# Resolve current student's registration_id to exclude from list
-	current_reg_id = frappe.db.get_value(
-		"Student Master", {"user": current_user}, "registration_id"
-	) or frappe.db.get_value(
-		"Student Master", {"email": current_user}, "registration_id"
-	)
+	current_reg_id = None
+	for field in ("user", "email", "official_email_id"):
+		student = frappe.db.get_value(
+			"Student Master", {field: current_user}, ["name", "registration_id"], as_dict=True
+		)
+		if student:
+			current_reg_id = student.registration_id or student.name
+			break
 
-	# Fetch all in-campus students (is_hosteller = 1)
+	# The list (names + IDs of every hosteller) is read with ignore_permissions
+	# below, so only students filling the form and agents handling the ticket
+	# may read it, not every logged-in website user (e.g. applicants)
+	if not current_reg_id and not is_agent(current_user):
+		return []
+
+	# Fetch all in-campus students (is_hosteller = 1). first_name is the
+	# "Full Name" field; middle_name / last_name are stale columns on old sites.
 	students = frappe.get_all(
 		"Student Master",
 		filters={"is_hosteller": 1},
-		fields=["first_name", "middle_name", "last_name", "registration_id", "name"],
+		fields=["first_name", "registration_id", "name"],
 		order_by="first_name asc",
-		ignore_permissions=True,
+		ignore_permissions=True,  # system list for the Roommate fields; callers checked above
 	)
 
 	options = []
@@ -667,8 +722,7 @@ def get_in_campus_students() -> list:
 		# Exclude the requesting student
 		if current_reg_id and reg_id == current_reg_id:
 			continue
-		parts = [p for p in [s.first_name, s.middle_name, s.last_name] if p]
-		full_name = " ".join(parts)
+		full_name = s.first_name or ""
 		label = f"{full_name} ({reg_id})" if reg_id else full_name
 		options.append({"label": label, "value": label})
 
@@ -700,7 +754,6 @@ def get_transport_context() -> dict:
 		{"user_id": user},
 		["first_name", "last_name", "email"],
 		as_dict=True,
-		ignore_permissions=True,
 	)
 
 	# ── Secondary: match by Faculty.email (covers cases where user_id unset) ─
@@ -710,7 +763,6 @@ def get_transport_context() -> dict:
 			{"email": user},
 			["first_name", "last_name", "email"],
 			as_dict=True,
-			ignore_permissions=True,
 		)
 
 	if faculty:
@@ -745,14 +797,42 @@ def auto_close_intimation_ticket(doc, method=None):
 	if doc.ticket_type not in AUTO_CLOSE_TYPES:
 		return
 
-	closed_status = frappe.db.get_value(
-		"HD Ticket Status", {"category": "Closed"}, "name"
-	)
+	closed_status = _get_ticket_status(CLOSED_TICKET_STATUS)
 	if not closed_status:
 		return
 
-	frappe.db.set_value("HD Ticket", doc.name, "status", closed_status)
+	frappe.db.set_value(
+		"HD Ticket",
+		doc.name,
+		{"status": closed_status.name, "status_category": closed_status.category},
+	)
 	doc.reload()
+
+
+# HD Ticket Status categories are only Open / Paused / Resolved: "Closed" and
+# "Resolved" are both statuses in the Resolved category (helpdesk install)
+CLOSED_TICKET_STATUS = "Closed"
+RESOLVED_TICKET_STATUS = "Resolved"
+RESOLVED_STATUS_CATEGORY = "Resolved"
+
+
+def _get_ticket_status(status_name: str):
+	"""
+	The HD Ticket Status called `status_name` ({name, category}), else the first
+	enabled status of the Resolved category, else None.
+	"""
+	status = frappe.db.get_value(
+		"HD Ticket Status", status_name, ["name", "category"], as_dict=True
+	)
+	if status:
+		return status
+	return frappe.db.get_value(
+		"HD Ticket Status",
+		{"category": RESOLVED_STATUS_CATEGORY, "enabled": 1},
+		["name", "category"],
+		as_dict=True,
+		order_by="`order` asc",
+	)
 
 
 TRANSCRIPT_TICKET_TYPE = "Transcript Request"
@@ -1007,28 +1087,26 @@ def sync_transcript_status_to_ticket(transcript_request_doc):
 			message = message.format(transcript_request_doc.rejection_reason or _("Not specified"))
 		_post_student_update(ticket_name, message)
 
-	target_category = None
+	target_status_name = None
 	if status in TRANSCRIPT_RESOLVED_STATUSES:
-		target_category = "Resolved"
+		target_status_name = RESOLVED_TICKET_STATUS
 	elif status in TRANSCRIPT_CLOSED_STATUSES:
-		target_category = "Closed"
+		target_status_name = CLOSED_TICKET_STATUS
 
-	if not target_category:
+	if not target_status_name:
 		return
 
-	target_status = frappe.db.get_value(
-		"HD Ticket Status", {"category": target_category}, "name"
-	)
+	target_status = _get_ticket_status(target_status_name)
 	if not target_status:
 		return
 
 	current_status = frappe.db.get_value("HD Ticket", ticket_name, "status")
-	if current_status == target_status:
+	if current_status == target_status.name:
 		return
 
 	frappe.db.set_value(
 		"HD Ticket", ticket_name,
-		{"status": target_status, "status_category": target_category},
+		{"status": target_status.name, "status_category": target_status.category},
 	)
 
 

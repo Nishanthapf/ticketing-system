@@ -94,6 +94,7 @@ class HDTicket(Document):
         self.set_ticket_type()
         self.set_raised_by()
         self.set_raised_by_details()
+        self.normalize_contact_number()
         self.set_team_from_ticket_type()
         self.set_priority()
         self.set_first_responded_on()
@@ -441,6 +442,19 @@ class HDTicket(Document):
             self.custom_student_name = ctx.get("custom_student_name")
         if not self.custom_student_id:
             self.custom_student_id = ctx.get("custom_student_id")
+
+    def normalize_contact_number(self):
+        """
+        custom_contact_number is a Phone field, and Frappe rejects a number
+        without a country code. Portal forms and older clients send the
+        requester's bare stored number, so fix it here, before validation.
+        """
+        if self.get("custom_contact_number"):
+            from helpdesk.api.nls_student import normalize_contact_number
+
+            self.custom_contact_number = normalize_contact_number(
+                self.custom_contact_number
+            )
 
     def set_contact(self):
         email_id = parseaddr(self.raised_by)[1]

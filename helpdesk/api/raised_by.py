@@ -20,6 +20,7 @@ from helpdesk.api.nls_student import (
 	_get_nlsat_portal_ticket_type,
 	_get_nlsat_ticket_type,
 	_get_student_master_context,
+	normalize_contact_number,
 )
 
 DATA_SOURCE_STUDENT_MASTER = "Student Master"
@@ -172,7 +173,7 @@ def get_faculty_context(user: str) -> dict:
 	return {
 		"custom_student_name": " ".join(p for p in (faculty.first_name, faculty.last_name) if p),
 		"custom_student_id": faculty.faculty_id or faculty.name,
-		"custom_contact_number": faculty.phone or "",
+		"custom_contact_number": normalize_contact_number(faculty.phone),
 	}
 
 
