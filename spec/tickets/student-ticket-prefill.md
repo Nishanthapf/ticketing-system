@@ -33,3 +33,11 @@ A value that is not a valid phone number becomes blank: the field is read-only,
 so the requester could not fix it and the ticket would never save.
 
 Test: `helpdesk/api/test_nls_student.py`.
+
+## Form option lists
+
+| Field | Endpoint | Rule |
+|---|---|---|
+| Attendance Condonation → Course | `get_student_current_term_courses` | Courses of the student's latest *Enrolled* Student Enrollment with row status **Ongoing**; with none Ongoing, every row except Withdrawn / Dropped. (One enrollment holds the courses of every year, so without the Ongoing filter past years' courses showed.) |
+| Roommate 1 / 2 | `get_in_campus_students` | Every hosteller (`is_hosteller = 1`) as "Full Name (Registration ID)", minus the caller. Only students and helpdesk agents get the list; anyone else gets `[]`. |
+| Travel & Transportation → Requestor | `get_transport_context` | Faculty (`user_id`, then `email`), else the User's full name and email. |
