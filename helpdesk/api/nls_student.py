@@ -493,8 +493,11 @@ def _get_student_master_context(user: str) -> dict:
 	Returns empty dict if no student record is found.
 	"""
 	STUDENT_FIELDS = [
-		"name", "first_name", "middle_name", "last_name",
-		"registration_id", "programme",
+		# first_name is the "Full Name" field. Student Master has no middle_name,
+		# last_name or programme fields: those are stale columns on old sites, and
+		# programme is empty there, so it is resolved below as the portal does.
+		"name", "first_name",
+		"registration_id",
 		"current_year", "current_term",
 		"phone", "hostel", "hostel_room",
 	]
@@ -528,8 +531,11 @@ def _get_student_master_context(user: str) -> dict:
 	if not student:
 		return {}
 
-	# Build full name
-	parts = [p for p in [student.first_name, student.middle_name, student.last_name] if p]
+	# Same programme the student portal shows: the latest Enrolled Student
+	# Enrollment's programme, else Student Master.programme_of_study
+	from slcm.slcm.utils.exam_schedule import get_student_programme
+
+	programme = get_student_programme(student.name) or ""
 
 	# Resolve hostel room number (stored as a Link to Hostel Room doctype)
 	room_no = ""
@@ -551,9 +557,9 @@ def _get_student_master_context(user: str) -> dict:
 	student_id = student.registration_id or student.name or ""
 
 	return {
-		"custom_student_name":   " ".join(parts),
+		"custom_student_name":   student.first_name or "",
 		"custom_student_id":     student_id,
-		"custom_programme":      student.programme or "",
+		"custom_programme":      programme,
 		"custom_current_year":   student.current_year or "",
 		"custom_current_term":   student.current_term or "",
 		"custom_contact_number": student.phone or "",
