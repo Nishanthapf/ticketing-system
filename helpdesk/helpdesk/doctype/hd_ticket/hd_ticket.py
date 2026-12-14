@@ -867,6 +867,10 @@ class HDTicket(Document):
     @property
     def portal_uri(self):
         root_uri = frappe.utils.get_url()
+        # CLAT candidates have no Frappe user: their tickets live in the CLAT Admission portal
+        if self.get("clat_candidate"):
+            return f"{root_uri}/clat-admission/helpdesk/{self.name}"
+        # Check if the ticket was raised by a student; if so, link to the student portal
         # Checked before Student Master: an applicant (not yet slcm_Student) can
         # already have a Student Master record and must still get their admission portal
         if applicant_url := self.get_applicant_portal_uri():
