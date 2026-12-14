@@ -432,6 +432,26 @@ def make_role(role_name: str):
     ).insert(ignore_permissions=True)
 
 
+def make_ticket_type(name: str):
+    """Create (or fetch) an enabled HD Ticket Type, for ticket type visibility tests."""
+    if frappe.db.exists("HD Ticket Type", name):
+        frappe.db.set_value("HD Ticket Type", name, "disabled", 0)
+        return frappe.get_doc("HD Ticket Type", name)
+    doc = frappe.new_doc("HD Ticket Type")
+    doc.name = name
+    return doc.insert(ignore_permissions=True)
+
+
+def make_user_with_roles(email: str, roles: list[str]):
+    """Create (or fetch) a User holding exactly `roles` (each Role created if missing)."""
+    user = create_user(email)
+    for role in roles:
+        make_role(role)
+    user.set("roles", [])
+    user.add_roles(*roles)
+    return user
+
+
 def make_raised_by_label(label_name: str, data_source: str = "User", enabled: int = 1):
     """Create or update an HD Raised By Label with the given data source / enabled state."""
     if frappe.db.exists("HD Raised By Label", label_name):

@@ -2,14 +2,23 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from helpdesk.api.nls_student import (
+	ADMISSION_TICKET_TYPES,
+	FACULTY_ONLY_TYPE,
+	FACULTY_TICKET_TYPES,
 	_get_student_master_context,
 	get_in_campus_students,
 	get_student_current_term_courses,
+	get_ticket_types,
 	get_transport_context,
 	normalize_contact_number,
 	sync_transcript_status_to_ticket,
 )
-from helpdesk.test_utils import create_user, make_ticket
+from helpdesk.test_utils import (
+	create_user,
+	make_ticket,
+	make_ticket_type,
+	make_user_with_roles,
+)
 
 USER_EMAIL = "nls-student-ctx-test@example.com"
 
@@ -159,3 +168,35 @@ class TestTransportContext(IntegrationTestCase):
 		"""frappe.db.get_value has no ignore_permissions argument: it raised TypeError."""
 		ctx = get_transport_context()
 		self.assertIn("custom_transport_requestor", ctx)
+
+
+class TestTicketTypeVisibility(IntegrationTestCase):
+	USER = "nls-ticket-type-visibility@example.com"
+
+	def setUp(self):
+		for ticket_type in ADMISSION_TICKET_TYPES | FACULTY_TICKET_TYPES | {"Academics"}:
+			make_ticket_type(ticket_type)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def get_ticket_types_as(self, roles):
+		make_user_with_roles(self.USER, roles)
+		frappe.set_user(self.USER)
+		return {t["value"] for t in get_ticket_types()}
+
+	def test_student_does_not_see_admission_or_travel_types(self):
+		types = self.get_ticket_types_as(["slcm_Student"])
+		self.assertFalse(types & ADMISSION_TICKET_TYPES)
+		self.assertNotIn(FACULTY_ONLY_TYPE, types)
+		self.assertTrue({"Academics", "IT", "Facilities"} <= types)
+
+	def test_enrolled_student_with_applicant_role_gets_student_types(self):
+		types = self.get_ticket_types_as(["slcm_Student", "Applicant"])
+		self.assertFalse(types & ADMISSION_TICKET_TYPES)
+		self.assertIn("Academics", types)
+
+	def test_faculty_sees_only_travel_it_and_facilities(self):
+		types = self.get_ticket_types_as(["slcm_Faculty"])
+		self.assertEqual(types, FACULTY_TICKET_TYPES)

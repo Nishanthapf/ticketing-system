@@ -7,6 +7,9 @@ AUTO_CLOSE_TYPES = {"OOR Intimation", "Electric Appliance Declaration"}
 # Ticket type exclusively available to faculty/staff
 FACULTY_ONLY_TYPE = "Travel & Transportation"
 
+# The only ticket types slcm_Faculty may raise
+FACULTY_TICKET_TYPES = {FACULTY_ONLY_TYPE, "IT", "Facilities"}
+
 # Ticket types restricted to System Manager — never offered to anyone else (students,
 # faculty, agents/support staff included) via the portal or the ticket_type url_method
 SYSTEM_MANAGER_ONLY_TYPES = {"Stores Request"}
@@ -19,6 +22,15 @@ TECHNICAL_ISSUE_TICKET_TYPE = "Technical Issue"
 NLSAT_DOMESTIC_TICKET_TYPE = "NLSAT"
 NLSAT_INTERNATIONAL_TICKET_TYPE = "NLSAT International"
 NLSAT_TICKET_TYPES = [NLSAT_DOMESTIC_TICKET_TYPE, NLSAT_INTERNATIONAL_TICKET_TYPE]
+CLAT_ADMISSION_TICKET_TYPE = "CLAT Admission"
+
+# Admission ticket types belong to applicants; enrolled students and faculty
+# never raise them
+ADMISSION_TICKET_TYPES = {
+	PACE_TICKET_TYPE,
+	*NLSAT_TICKET_TYPES,
+	CLAT_ADMISSION_TICKET_TYPE,
+}
 
 # Applicant.foriegn_national (sic — that's the field's real name in slcm)
 NLSAT_TICKET_TYPE_BY_FOREIGN_NATIONAL = {
@@ -165,9 +177,14 @@ def get_ticket_types() -> list:
 	                        portal they logged in through (nlsat_portal
 	                        cookie) decides; with neither, both are offered.
 	                        A user holding both applicant roles gets the union.
+	                        An enrolled student (slcm_Student) who still
+	                        holds an applicant role is not limited this way.
 	  - slcm_Student     → All ticket types EXCEPT "Travel & Transportation"
-	                        (reserved for faculty/staff).
-	  - slcm_Faculty     → ONLY "Travel & Transportation".
+	                        (reserved for faculty/staff) and the admission
+	                        types (PACE, NLSAT, NLSAT International,
+	                        CLAT Admission).
+	  - slcm_Faculty     → ONLY "Travel & Transportation", "IT" and
+	                        "Facilities".
 	  - System Manager   → All enabled ticket types, including SYSTEM_MANAGER_ONLY_TYPES.
 	  - Everyone else    → All enabled ticket types EXCEPT SYSTEM_MANAGER_ONLY_TYPES
 	                        (e.g. "Stores Request" — System Manager only, hidden even
@@ -177,8 +194,11 @@ def get_ticket_types() -> list:
 	user_roles = frappe.get_roles(user)
 	is_system_manager = "System Manager" in user_roles
 
-	# Applicants (PACE / NLSAT) are limited to their own admission ticket types
-	applicant_types = _get_applicant_ticket_types(user, user_roles)
+	# Applicants (PACE / NLSAT) are limited to their own admission ticket types.
+	# Enrolled students keep the student list (see is_nlsat_applicant).
+	applicant_types = (
+		[] if "slcm_Student" in user_roles else _get_applicant_ticket_types(user, user_roles)
+	)
 	if applicant_types:
 		allowed = frappe.get_all(
 			"HD Ticket Type",
@@ -200,13 +220,15 @@ def get_ticket_types() -> list:
 	if not is_system_manager:
 		types = [t for t in types if t.name not in SYSTEM_MANAGER_ONLY_TYPES]
 
-	# Students cannot raise Travel & Transportation tickets
+	# Students cannot raise Travel & Transportation or admission tickets
 	if "slcm_Student" in user_roles:
-		types = [t for t in types if t.name != FACULTY_ONLY_TYPE]
+		types = [
+			t for t in types
+			if t.name != FACULTY_ONLY_TYPE and t.name not in ADMISSION_TICKET_TYPES
+		]
 
-	# Faculty can ONLY raise Travel & Transportation tickets
 	if "slcm_Faculty" in user_roles:
-		types = [t for t in types if t.name == FACULTY_ONLY_TYPE]
+		types = [t for t in types if t.name in FACULTY_TICKET_TYPES]
 
 	return [{"label": t.name, "value": t.name} for t in types]
 
@@ -236,9 +258,8 @@ def get_user_role_context() -> dict:
 	template switching and field visibility.
 
 	  is_faculty → True for slcm_Faculty users.
-	              The form script uses this to redirect to the
-	              'Travel & Transportation' template and pre-fill
-	              the ticket type.
+	              The form script uses this to pre-fill the
+	              'Travel & Transportation' requestor fields.
 
 	  is_student → True for slcm_Student, PACE Applicant and Applicant
 	              (NLSAT) users. The form script uses this to show the
